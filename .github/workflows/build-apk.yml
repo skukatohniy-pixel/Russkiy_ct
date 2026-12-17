@@ -1,0 +1,77 @@
+name: Build Debug APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate or extract Android project
+        id: locate
+        run: |
+          set -e
+          PROJECT_DIR=""
+          if [ -f "WebWidget11A.zip" ]; then
+            echo "Found WebWidget11A.zip — extracting..."
+            rm -rf /tmp/webwidget_src
+            mkdir -p /tmp/webwidget_src
+            unzip -q WebWidget11A.zip -d /tmp/webwidget_src
+            SETTINGS_FILE=$(find /tmp/webwidget_src -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
+            if [ -n "$SETTINGS_FILE" ]; then
+              PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+            fi
+          else
+            SETTINGS_FILE=$(find . -maxdepth 3 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
+            if [ -n "$SETTINGS_FILE" ]; then
+              PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+            fi
+          fi
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "No Android project or WebWidget11A.zip found yet. Upload WebWidget11A.zip to trigger the build."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Project root: $PROJECT_DIR"
+            echo "found=true" >> "$GITHUB_OUTPUT"
+            echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK 17
+        if: steps.locate.outputs.found == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle 8.7
+        if: steps.locate.outputs.found == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build Debug APK
+        if: steps.locate.outputs.found == 'true'
+        working-directory: ${{ steps.locate.outputs.project_dir }}
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Collect APK
+        if: steps.locate.outputs.found == 'true'
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/apk_out"
+          find "${{ steps.locate.outputs.project_dir }}" -path "*/build/outputs/apk/debug/*.apk" -exec cp {} "$GITHUB_WORKSPACE/apk_out/" \;
+          ls -la "$GITHUB_WORKSPACE/apk_out"
+
+      - name: Upload WebWidget11A-debug-apk artifact
+        if: steps.locate.outputs.found == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: WebWidget11A-debug-apk
+          path: apk_out/*.apk
+          if-no-files-found: error
